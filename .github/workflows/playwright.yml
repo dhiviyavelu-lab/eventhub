@@ -1,0 +1,80 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# CI/CD – Playwright E2E Tests
+#
+# PURPOSE:
+#   Runs the full Playwright E2E suite on every push to `main`, then uploads the
+#   generated HTML report as a downloadable workflow artifact.
+#
+# WHY no app startup step:
+#   playwright.config.ts targets a hosted baseURL
+#   (https://eventhub.rahulshettyacademy.com), so the suite runs against the live
+#   environment — the runner only needs Node + the Playwright browsers, no local
+#   frontend/backend boot or database.
+#
+# TRIGGER:
+#   push to main           – the primary CI/CD gate
+#   workflow_dispatch      – manual run from the GitHub Actions UI
+# ══════════════════════════════════════════════════════════════════════════════
+
+name: Playwright Tests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Cancel an in-progress run for the same ref when a new push arrives,
+# so only the latest commit on main is tested.
+concurrency:
+  group: playwright-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '21.7.1'
+
+jobs:
+  playwright:
+    name: Run Playwright E2E Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      # ── Checkout ─────────────────────────────────────────────────────────────
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # ── Node.js setup with npm cache ─────────────────────────────────────────
+      # Cache is scoped to the root lockfile where @playwright/test is declared.
+      - name: Setup Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      # ── Install dependencies ──────────────────────────────────────────────────
+      # `npm ci` does a clean, lockfile-pinned install of the root devDependencies
+      # (@playwright/test, concurrently).
+      - name: Install dependencies
+        run: npm ci
+
+      # ── Install Playwright browsers ───────────────────────────────────────────
+      # Only Chromium is configured in playwright.config.ts. `--with-deps` pulls
+      # in the OS libraries the browser needs on the Ubuntu runner.
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      # ── Run the suite ─────────────────────────────────────────────────────────
+      - name: Run Playwright tests
+        run: npx playwright test
+
+      # ── Upload HTML report ────────────────────────────────────────────────────
+      # `if: always()` ensures the report is uploaded even when tests fail —
+      # that is exactly when the report is most useful for debugging.
+      - name: Upload Playwright HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 30
